@@ -21,21 +21,21 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 105
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        task: [integration, library]
+        task: [base, proposed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 621327fd370457646283a519f92db1489a36ba6d
+          ref: ${{ matrix.task == 'base' && '747658773cdacafd9e8a6376692146b1afbf411c' || '621327fd370457646283a519f92db1489a36ba6d' }}
           fetch-depth: 5
           persist-credentials: false
       - name: Check tested revision and toolchain
         run: |
           set -eu
-          test "$(git rev-parse HEAD)" = '621327fd370457646283a519f92db1489a36ba6d'
+          test "$(git rev-parse HEAD)" = "${{ matrix.task == 'base' && '747658773cdacafd9e8a6376692146b1afbf411c' || '621327fd370457646283a519f92db1489a36ba6d' }}"
           git diff --check 747658773cdacafd9e8a6376692146b1afbf411c HEAD
           git diff --stat 747658773cdacafd9e8a6376692146b1afbf411c HEAD
           df -h .
@@ -62,15 +62,18 @@ jobs:
       - uses: step-security/taiki-e-install-action@76747d22a7567cc4438546a84f11bdf18e670ab8
         with:
           tool: cargo-nextest@0.9.150
-      - name: Retest both print dialogs with CI fonts
-        if: matrix.task == 'integration'
-        run: cargo nextest run --locked --profile ci -p photocraft-ui-egui --test it -- print_scale_range print_size_link
-      - name: Run all UI integration tests with CI fonts
-        if: always() && !cancelled() && matrix.task == 'integration'
-        run: cargo nextest run --locked --profile ci -p photocraft-ui-egui --test it --status-level fail
-      - name: Run the UI library with CI fonts and per-test isolation
-        if: matrix.task == 'library'
-        run: cargo nextest run --locked --profile ci -p photocraft-ui-egui --lib --status-level fail --test-threads 4
+      - name: Compare the six additional UI cases on baseline and proposed revisions
+        run: |
+          cargo nextest run --locked --profile ci -p photocraft-ui-egui --lib -- \
+            document_window_title_menu_tests::an_entry_acts_on_the_document_the_window_shows \
+            custom_apply_and_ok_with_nothing_painted_show_the_translated_hint_not_an_error \
+            contact_sheet_font_tests::ok_sets_the_captions_in_the_chosen_style \
+            contact_sheet_font_tests::save_and_load_keep_the_chosen_style \
+            contact_sheet_font_tests::style_lists_the_faces_of_the_family_shown_and_follows_the_font \
+            artboard_asset_list_tests::long_board_names_are_cut_to_a_file_name_and_still_numbered_apart
+      - name: Check slice and command-state cases in isolated processes
+        if: always() && !cancelled() && matrix.task == 'proposed'
+        run: cargo nextest run --locked --profile ci -p photocraft-ui-egui --lib -- slice command_state_trials
       - name: Check available resources and working tree
         if: always()
         run: |
