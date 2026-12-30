@@ -21,21 +21,21 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
-        task: [base, proposed]
+        task: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ matrix.task == 'base' && '747658773cdacafd9e8a6376692146b1afbf411c' || '621327fd370457646283a519f92db1489a36ba6d' }}
+          ref: 621327fd370457646283a519f92db1489a36ba6d
           fetch-depth: 5
           persist-credentials: false
       - name: Check tested revision and toolchain
         run: |
           set -eu
-          test "$(git rev-parse HEAD)" = "${{ matrix.task == 'base' && '747658773cdacafd9e8a6376692146b1afbf411c' || '621327fd370457646283a519f92db1489a36ba6d' }}"
+          test "$(git rev-parse HEAD)" = '621327fd370457646283a519f92db1489a36ba6d'
           git diff --check 747658773cdacafd9e8a6376692146b1afbf411c HEAD
           git diff --stat 747658773cdacafd9e8a6376692146b1afbf411c HEAD
           df -h .
@@ -62,18 +62,33 @@ jobs:
       - uses: step-security/taiki-e-install-action@76747d22a7567cc4438546a84f11bdf18e670ab8
         with:
           tool: cargo-nextest@0.9.150
-      - name: Compare the six additional UI cases on baseline and proposed revisions
+      - name: Load the translations at the repository's exact revision
         run: |
-          cargo nextest run --locked --profile ci -p photocraft-ui-egui --lib -- \
+          set -euo pipefail
+          pin=3cce58e1cf01573ef18ab2d80680fa1678045cbb
+          test "$(tr -d '[:space:]' < craft-i18n.rev)" = "$pin"
+          root="$RUNNER_TEMP/craft-i18n"
+          git init -q "$root"
+          git -C "$root" fetch --no-tags --quiet --depth=1 https://github.com/storytold/craft-i18n.git "$pin"
+          git -C "$root" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$root" rev-parse HEAD)" = "$pin"
+          echo "CRAFT_I18N_DIR=$root" >> "$GITHUB_ENV"
+          echo "CRAFT_I18N_REQUIRED=1" >> "$GITHUB_ENV"
+      - name: Recheck translated dialogs, the slice regressions and command states
+        if: matrix.task == 1
+        run: |
+          cargo nextest run --locked --profile ci -p photocraft-ui-egui --lib -- slice command_state_trials \
             document_window_title_menu_tests::an_entry_acts_on_the_document_the_window_shows \
             custom_apply_and_ok_with_nothing_painted_show_the_translated_hint_not_an_error \
             contact_sheet_font_tests::ok_sets_the_captions_in_the_chosen_style \
             contact_sheet_font_tests::save_and_load_keep_the_chosen_style \
             contact_sheet_font_tests::style_lists_the_faces_of_the_family_shown_and_follows_the_font \
             artboard_asset_list_tests::long_board_names_are_cut_to_a_file_name_and_still_numbered_apart
-      - name: Check slice and command-state cases in isolated processes
-        if: always() && !cancelled() && matrix.task == 'proposed'
-        run: cargo nextest run --locked --profile ci -p photocraft-ui-egui --lib -- slice command_state_trials
+      - name: Exercise all UI unit tests in four disjoint partitions
+        if: always() && !cancelled()
+        run: |
+          test -n "$CRAFT_I18N_DIR"
+          cargo nextest run --locked --profile ci -p photocraft-ui-egui --lib --status-level fail --test-threads 4 --partition hash:${{ matrix.task }}/4
       - name: Check available resources and working tree
         if: always()
         run: |
